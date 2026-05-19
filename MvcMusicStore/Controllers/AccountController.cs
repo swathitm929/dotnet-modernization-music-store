@@ -1,12 +1,38 @@
-﻿using MvcMusicStore.Models;
+using MvcMusicStore.Models;
 using System;
-using System.Web.Mvc;
-using System.Web.Security;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+
 
 namespace MvcMusicStore.Controllers
 {
+    public enum MembershipCreateStatus
+    {
+        Success,
+        InvalidUserName,
+        InvalidPassword,
+        InvalidQuestion,
+        InvalidAnswer,
+        InvalidEmail,
+        DuplicateUserName,
+        DuplicateEmail,
+        UserRejected,
+        ProviderError
+    }
+
     public class AccountController : Controller
     {
+        private readonly UserManager<IdentityUser> _userManager;
+        private readonly SignInManager<IdentityUser> _signInManager;
+
+        public AccountController(UserManager<IdentityUser> userManager, SignInManager<IdentityUser> signInManager)
+        {
+            _userManager = userManager;
+            _signInManager = signInManager;
+        }
 
         private void MigrateShoppingCart(string UserName)
         {
@@ -14,7 +40,7 @@ namespace MvcMusicStore.Controllers
             var cart = ShoppingCart.GetCart(this.HttpContext);
 
             cart.MigrateCart(UserName);
-            Session[ShoppingCart.CartSessionKey] = UserName;
+            HttpContext.Session.SetString(ShoppingCart.CartSessionKey, UserName);
         }
 
         //
@@ -29,15 +55,15 @@ namespace MvcMusicStore.Controllers
         // POST: /Account/LogOn
 
         [HttpPost]
-        public ActionResult LogOn(LogOnModel model, string returnUrl)
+        public async Task<ActionResult> LogOn(LogOnModel model, string returnUrl)
         {
             if (ModelState.IsValid)
             {
-                if (Membership.ValidateUser(model.UserName, model.Password))
+                var result = await _signInManager.PasswordSignInAsync(model.UserName, model.Password, model.RememberMe, lockoutOnFailure: false);
+                if (result.Succeeded)
                 {
                     MigrateShoppingCart(model.UserName);
 
-                    FormsAuthentication.SetAuthCookie(model.UserName, model.RememberMe);
                     if (Url.IsLocalUrl(returnUrl) && returnUrl.Length > 1 && returnUrl.StartsWith("/")
                         && !returnUrl.StartsWith("//") && !returnUrl.StartsWith("/\\"))
                     {
@@ -61,11 +87,9 @@ namespace MvcMusicStore.Controllers
         //
         // GET: /Account/LogOff
 
-        public ActionResult LogOff()
+        public async Task<ActionResult> LogOff()
         {
-            FormsAuthentication.SignOut();
-
-            Session.Abandon();
+            await _signInManager.SignOutAsync();
 
             return RedirectToAction("Logon", "Account");
         }
@@ -82,19 +106,35 @@ namespace MvcMusicStore.Controllers
         // POST: /Account/Register
 
         [HttpPost]
-        public ActionResult Register(RegisterModel model)
+        public async Task<ActionResult> Register(RegisterModel model)
         {
             if (ModelState.IsValid)
             {
                 // Attempt to register the user
                 MembershipCreateStatus createStatus;
-                Membership.CreateUser(model.UserName, model.Password, model.Email, "question", "answer", true, null, out createStatus);
+                var user = new IdentityUser { UserName = model.UserName, Email = model.Email };
+                var result = await _userManager.CreateAsync(user, model.Password);
+
+                if (result.Succeeded)
+                {
+                    createStatus = MembershipCreateStatus.Success;
+                }
+                else
+                {
+                    createStatus = MembershipCreateStatus.ProviderError;
+                    foreach (var error in result.Errors)
+                    {
+                        if (error.Code.Contains("DuplicateUserName")) createStatus = MembershipCreateStatus.DuplicateUserName;
+                        else if (error.Code.Contains("DuplicateEmail")) createStatus = MembershipCreateStatus.DuplicateEmail;
+                        else if (error.Code.Contains("InvalidPassword") || error.Code.Contains("PasswordTooShort")) createStatus = MembershipCreateStatus.InvalidPassword;
+                    }
+                }
 
                 if (createStatus == MembershipCreateStatus.Success)
                 {
                     MigrateShoppingCart(model.UserName);
 
-                    FormsAuthentication.SetAuthCookie(model.UserName, false /* createPersistentCookie */);
+                    await _signInManager.SignInAsync(user, isPersistent: false);
                     return RedirectToAction("Index", "Home");
                 }
                 else
@@ -121,7 +161,7 @@ namespace MvcMusicStore.Controllers
 
         [Authorize]
         [HttpPost]
-        public ActionResult ChangePassword(ChangePasswordModel model)
+        public async Task<ActionResult> ChangePassword(ChangePasswordModel model)
         {
             if (ModelState.IsValid)
             {
@@ -131,8 +171,9 @@ namespace MvcMusicStore.Controllers
                 bool changePasswordSucceeded;
                 try
                 {
-                    MembershipUser currentUser = Membership.GetUser(User.Identity.Name, true /* userIsOnline */);
-                    changePasswordSucceeded = currentUser.ChangePassword(model.OldPassword, model.NewPassword);
+                    var currentUser = await _userManager.GetUserAsync(User);
+                    var changeResult = await _userManager.ChangePasswordAsync(currentUser!, model.OldPassword, model.NewPassword);
+                    changePasswordSucceeded = changeResult.Succeeded;
                 }
                 catch (Exception)
                 {

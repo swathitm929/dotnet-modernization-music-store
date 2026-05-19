@@ -1,11 +1,12 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Web.Mvc;
+using Microsoft.AspNetCore.Mvc;
+
 
 namespace MvcMusicStore.Models
 {
-    [Bind(Exclude = "OrderId")]
+    [Bind(new string[] { "OrderDate", "Username", "FirstName", "LastName", "Address", "City", "State", "PostalCode", "Country", "Phone", "Email", "Total", "OrderDetails" })]
     public partial class Order
     {
         [ScaffoldColumn(false)]

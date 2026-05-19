@@ -1,7 +1,9 @@
-﻿using MvcMusicStore.Models;
+using MvcMusicStore.Models;
 using System;
 using System.Linq;
-using System.Web.Mvc;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
 
 namespace MvcMusicStore.Controllers
 {
@@ -26,7 +28,7 @@ namespace MvcMusicStore.Controllers
         public ActionResult AddressAndPayment(FormCollection values)
         {
             var order = new Order();
-            TryUpdateModel(order);
+            TryUpdateModelAsync(order).GetAwaiter().GetResult();
 
             try
             {
